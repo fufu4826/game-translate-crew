@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Translation crew</title>
+<style>
+  :root { --bg:#11151c; --card:#1a202b; --line:#2a3242; --text:#e6e9ef; --dim:#8a93a6;
+          --run:#4c8dff; --done:#2fb36d; --warn:#e0a23a; --bad:#e5484d; --queue:#545e72; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Prompt","Segoe UI",Tahoma,sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:18px 24px; border-bottom:1px solid var(--line); display:flex; gap:24px; align-items:center; flex-wrap:wrap; }
+  h1 { font-size:20px; margin:0; font-weight:600; }
+  .stat { color:var(--dim); font-size:14px; } .stat b { color:var(--text); font-size:18px; margin-right:4px; }
+  .total { flex:1; min-width:240px; height:10px; background:var(--line); border-radius:5px; overflow:hidden; }
+  .total > div { height:100%; background:var(--done); transition:width .6s; }
+  main { padding:20px 24px; display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; border-left:4px solid var(--queue); }
+  .card.running { border-left-color:var(--run); } .card.done { border-left-color:var(--done); }
+  .card.review { border-left-color:var(--warn); } .card.failed { border-left-color:var(--bad); }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .name { font-weight:600; font-size:16px; } .agent { font-size:13px; color:var(--dim); }
+  .pill { font-size:12px; padding:2px 8px; border-radius:99px; background:var(--line); }
+  .running .pill { background:var(--run); } .done .pill { background:var(--done); }
+  .review .pill { background:var(--warn); color:#111; } .failed .pill { background:var(--bad); }
+  .bar { height:6px; background:var(--line); border-radius:3px; margin:10px 0 6px; overflow:hidden; }
+  .bar > div { height:100%; background:var(--run); transition:width .6s; }
+  .done .bar > div { background:var(--done); }
+  .running .bar > div.indet { width:30% !important; animation: slide 1.4s infinite ease-in-out; }
+  @keyframes slide { 0%{margin-left:-30%} 100%{margin-left:100%} }
+  .meta { font-size:12px; color:var(--dim); display:flex; justify-content:space-between; }
+  .errs { margin-top:6px; font-size:12px; } .errs span { color:var(--bad); margin-right:8px; } .ok { color:var(--done); }
+  .sample { margin-top:8px; font-size:12px; border-top:1px solid var(--line); padding-top:6px; }
+  .sample div { margin:3px 0; } .sample .en { color:var(--dim); }
+  .note { font-size:12px; color:var(--warn); margin-top:6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Translation crew</h1>
+  <div class="stat"><b id="kd">0</b>/ <span id="kt">0</span> <span data-t="keys"></span></div>
+  <div class="stat"><b id="nr">0</b><span data-t="running"></span></div>
+  <div class="stat"><b id="nd">0</b><span data-t="done"></span></div>
+  <div class="stat"><b id="ne">0</b><span data-t="flags"></span></div>
+  <div class="total"><div id="tb" style="width:0"></div></div>
+  <div class="stat" id="upd"></div>
+</header>
+<main id="grid"></main>
+<script>
+const TH = (navigator.language||'').startsWith('th');
+const T = TH ? {keys:'คีย์', running:'กำลังทำ', done:'เสร็จ', flags:'จุดที่ต้องดู', unassigned:'ยังไม่มอบหมาย', ok:'ตรวจอัตโนมัติผ่าน',
+  updated:'อัปเดต', offline:'เชื่อมต่อไม่ได้', min:' นาที ', sec:' วิ',
+  st:{queued:'รอคิว', running:'กำลังแปล', written:'เขียนไฟล์แล้ว', review:'กำลังตรวจ', done:'ผ่านการตรวจ', failed:'ต้องแก้'}}
+ : {keys:'keys', running:'running', done:'done', flags:'flags', unassigned:'unassigned', ok:'auto-check passed',
+  updated:'updated', offline:'offline', min:'m ', sec:'s',
+  st:{queued:'queued', running:'translating', written:'written', review:'in review', done:'reviewed', failed:'needs fixes'}};
+document.querySelectorAll('[data-t]').forEach(e => e.textContent = ' ' + T[e.dataset.t]);
+const fmt = s => { if (!s) return ''; s = Math.max(0, Math.round(s)); return (s>=60? Math.floor(s/60)+T.min:'') + (s%60)+T.sec; };
+const esc = t => String(t).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+async function tick() {
+  try {
+    const d = await (await fetch('/status', {cache:'no-store'})).json();
+    if (d.title) { document.getElementById('title').textContent = d.title; document.title = d.title; }
+    let kd=0, kt=0, nr=0, nd=0, ne=0; const g = document.getElementById('grid'); g.innerHTML='';
+    for (const b of d.batches) {
+      kd += b.done; kt += b.total; if (b.state==='running') nr++; if (b.state==='done') nd++;
+      const nerr = Object.values(b.errors).reduce((a,c)=>a+c,0); ne += nerr;
+      const pct = b.total ? Math.round(100*b.done/b.total) : 0;
+      const el = (b.end && b.start) ? b.end - b.start : (b.start ? d.now - b.start : 0);
+      const ind = b.state==='running' && !b.done;
+      const c = document.createElement('div'); c.className = 'card ' + b.state;
+      c.innerHTML = `<div class="row"><span class="name">${b.batch}</span><span class="pill">${T.st[b.state]||b.state}</span></div>
+        <div class="row"><span class="agent">${b.agent? esc(b.agent) : T.unassigned}</span><span class="agent">${esc(b.first_key.split('.').slice(0,3).join('.'))}</span></div>
+        <div class="bar"><div class="${ind?'indet':''}" style="width:${ind?30:pct}%"></div></div>
+        <div class="meta"><span>${b.done}/${b.total} ${T.keys} (${pct}%)</span><span>${el? fmt(el):''}</span></div>
+        <div class="errs">${nerr? Object.entries(b.errors).map(([k,v])=>`<span>${k}: ${v}</span>`).join('') : (b.done? `<span class="ok">${T.ok}</span>`:'')}</div>
+        ${b.note? `<div class="note">${esc(b.note)}</div>`:''}
+        ${b.samples.length? '<div class="sample">'+b.samples.map(s=>`<div class="en">${esc(s.en)}</div><div>${esc(s.th)}</div>`).join('')+'</div>':''}`;
+      g.appendChild(c);
+    }
+    document.getElementById('kd').textContent = kd; document.getElementById('kt').textContent = kt;
+    document.getElementById('nr').textContent = nr; document.getElementById('nd').textContent = nd;
+    document.getElementById('ne').textContent = ne;
+    document.getElementById('tb').style.width = (kt? 100*kd/kt:0) + '%';
+    document.getElementById('upd').textContent = T.updated + ' ' + new Date().toLocaleTimeString();
+  } catch (e) { document.getElementById('upd').textContent = T.offline; }
+}
+tick(); setInterval(tick, 2000);
+</script>
+</body>
+</html>
