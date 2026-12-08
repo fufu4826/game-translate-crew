@@ -70,6 +70,12 @@ One-line prompt per batch, run 6-10 in parallel (one message, many tool calls):
 - With the `lc-agents` MCP: `run_agy`, `model: hydrogen`, `mode: accept-edits`, `effort: medium`,
   `cwd: <WORK>`, `timeout_sec: 1800`. Any other delegate that can read/write files works (Codex, a cheap
   subagent model).
+- Codex: use `gpt-6.1-terra` (effort medium, sandbox workspace-write) with small batches (`--budget 4000`,
+  ~80-180 short lines) and a self-check step in the prompt ("run `python check.py bNN` and fix until 0
+  problems"; a tiny per-batch checker in WORK). `gpt-6-luna` is not for translation: on ~300-line batches it
+  skipped 4 of 7 and filled 3 with a few repeated template lines and wrong names.
+- Run `validate.py` right after every wave, before any review: a batch marked REJECT (low variety / copied
+  lines) goes back to a translator, never to a reviewer.
 - Mark the wave `running` before, `review` after. When fewer batches remain than agents, re-split the rest
   so every agent gets a share.
 - If the user stops a call mid-run, check `out/bNN.json` key counts before re-running anything.
@@ -78,6 +84,9 @@ One-line prompt per batch, run 6-10 in parallel (one message, many tool calls):
 
 1. `python scripts/validate.py <WORK> --script <thai|cjk|hangul|cyrillic|arabic|latin|any>` writes
    `flags/bNN.json`. Look at a few flags of each kind yourself to learn which are false positives.
+   It also guards against junk: `dup` (same text as a line with different source), `extra-name` (a name the
+   source line does not have), and batch REJECT when distinct translations / distinct sources falls under
+   `--min-variety` (0.85) or junk keys pass `--max-junk` (10%); exit code 2 then. Re-translate those batches.
 2. Launch reviewers on all batches at once, grouped so each gets similar work (~600-900 keys), with a stronger
    model than the translators (e.g. Agent subagents with `model: sonnet`; `opus` for the hardest text):
    > Working folder: <WORK>. Read GUIDE.md and REVIEW.md there and follow REVIEW.md exactly. Your batches:
@@ -121,3 +130,9 @@ version only needs new or changed keys (`make_batches.py --old <your merged file
   `en` wins.
 - Fonts and line wrapping are a separate problem (e.g. Thai in Minecraft needs a font pack and its UI only
   wraps at spaces); check the real game before calling it done.
+- Second run (10,600 strings from 32 mods, mostly NPC dialogue): put the speaker in the key and tell the guide
+  how each kind of character talks (pronouns, polite endings); reviewers then check one voice per speaker.
+- Some mods already ship your target language but players run the game in English: copy those files into
+  your override instead of translating again.
+- Look at what "untranslated" keys really are before launching agents: most were names and stat
+  abbreviations that the names policy keeps in the source language.
